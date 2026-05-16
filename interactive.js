@@ -117,6 +117,36 @@ const renderProcessForDisplay = (process_, flags, memoryThreshold, cpuThreshold)
 	};
 };
 
+const groupProcessesByName = processes => {
+	const groups = new Map();
+
+	for (const process_ of processes) {
+		const group = groups.get(process_.name);
+
+		if (group) {
+			group.push(process_);
+		} else {
+			groups.set(process_.name, [process_]);
+		}
+	}
+
+	return [...groups.values()];
+};
+
+const renderProcessGroupForDisplay = processes => ({
+	name: `${processes[0].name} ${chalk.dim(`${processes.length} processes`)}`,
+	value: {
+		type: 'process-group',
+		name: processes[0].name,
+		processes,
+	},
+});
+
+const createProcessChoices = (processes, flags, memoryThreshold, cpuThreshold) => groupProcessesByName(processes)
+	.map(processesWithSameName => processesWithSameName.length === 1
+		? renderProcessForDisplay(processesWithSameName[0], flags, memoryThreshold, cpuThreshold)
+		: renderProcessGroupForDisplay(processesWithSameName));
+
 const searchProcessesByPort = (processes, port) => processes.filter(process_ => process_.ports.includes(port));
 
 const searchProcessByPid = (processes, pid) => processes.find(process_ => String(process_.pid) === pid);
@@ -251,21 +281,46 @@ const findPortsForProcess = (processId, portToPidMap) => {
 	return ports;
 };
 
+const isProcessGroup = value => typeof value === 'object' && value?.type === 'process-group';
+
+const promptProcessGroup = async (processGroup, flags, memoryThreshold, cpuThreshold) => {
+	const answer = await inquirer.prompt([{
+		type: 'list',
+		name: 'selection',
+		message: `${processGroup.name}:`,
+		choices: [
+			{
+				name: `Kill all ${processGroup.processes.length} processes`,
+				value: processGroup.processes.map(process_ => process_.pid),
+			},
+			...processGroup.processes.map(process_ => renderProcessForDisplay(process_, flags, memoryThreshold, cpuThreshold)),
+		],
+	}]);
+
+	return answer.selection;
+};
+
 const listProcesses = async (processes, flags) => {
 	const memoryThreshold = flags.verbose ? 0 : 1;
 	const cpuThreshold = flags.verbose ? 0 : 3;
 	const searcher = new FuzzySearch(processes, ['name'], {caseSensitive: false});
 
-	const selectedPid = await search({
+	const selectedProcess = await search({
 		message: 'Running processes:',
 		pageSize: 10,
 		async source(term = '') {
 			const matchingProcesses = filterAndSortProcesses(processes, term, searcher, flags);
-			return matchingProcesses.map(process_ => renderProcessForDisplay(process_, flags, memoryThreshold, cpuThreshold));
+			return createProcessChoices(matchingProcesses, flags, memoryThreshold, cpuThreshold);
 		},
 	});
 
-	performKillSequence(selectedPid);
+	if (isProcessGroup(selectedProcess)) {
+		const selectedProcesses = await promptProcessGroup(selectedProcess, flags, memoryThreshold, cpuThreshold);
+		performKillSequence(selectedProcesses);
+		return;
+	}
+
+	performKillSequence(selectedProcess);
 };
 
 const init = async flags => {
@@ -284,4 +339,9 @@ const init = async flags => {
 	listProcesses(processesWithPorts, flags);
 };
 
-export {init, handleFkillError};
+export {
+	init,
+	handleFkillError,
+	groupProcessesByName,
+	createProcessChoices,
+};

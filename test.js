@@ -6,6 +6,7 @@ import delay from 'delay';
 import noopProcess from 'noop-process';
 import {processExists} from 'process-exists';
 import getPort from 'get-port';
+import {createProcessChoices, groupProcessesByName} from './interactive.js';
 
 const noopProcessKilled = async (t, pid) => {
 	// Ensure the noop process has time to exit
@@ -16,6 +17,52 @@ const noopProcessKilled = async (t, pid) => {
 test('main', async t => {
 	const {stdout} = await execa('./cli.js', ['--version']);
 	t.true(stdout.length > 0);
+});
+
+test('groups processes with the same name', t => {
+	const groups = groupProcessesByName([
+		{name: 'node', pid: 10},
+		{name: 'python', pid: 20},
+		{name: 'node', pid: 30},
+	]);
+
+	t.deepEqual(groups.map(group => group.map(process_ => process_.pid)), [
+		[10, 30],
+		[20],
+	]);
+});
+
+test('creates a grouped interactive choice for duplicate process names', t => {
+	const choices = createProcessChoices([
+		{
+			name: 'node',
+			pid: 10,
+			ports: [],
+			cpu: 1,
+			memory: 1,
+		},
+		{
+			name: 'node',
+			pid: 30,
+			ports: [],
+			cpu: 2,
+			memory: 1,
+		},
+		{
+			name: 'python',
+			pid: 20,
+			ports: [],
+			cpu: 1,
+			memory: 1,
+		},
+	], {}, 1, 3);
+
+	t.is(choices.length, 2);
+	t.true(choices[0].name.includes('node'));
+	t.true(choices[0].name.includes('2 processes'));
+	t.is(choices[0].value.type, 'process-group');
+	t.deepEqual(choices[0].value.processes.map(process_ => process_.pid), [10, 30]);
+	t.is(choices[1].value, 20);
 });
 
 test('pid', async t => {
